@@ -77,6 +77,17 @@ nav button.on{background:#1a222c;color:var(--txt)}
 .stp .act button{background:var(--ok);color:#06210f}
 .doneL{color:var(--mut);font-size:14px;display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .doneL button{background:none;color:var(--acc);font-size:14px;padding:0 4px}
+.pick{display:block;text-align:center;font-weight:700;font-size:18px;border-radius:16px;padding:18px;cursor:pointer;background:var(--acc);color:#2b1c00}
+.pick:active{transform:scale(.97)}
+.pbar{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:14px 0 6px}
+.pbar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+.rv{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:10px}
+.rv.bad{border-color:var(--acc)}
+.rv input,.rv select{margin-bottom:8px;padding:11px;font-size:16px}
+.rvh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.rvh b{font-size:14px;color:var(--mut)}
+.rv.bad .rvh b{color:var(--acc)}
+.rvx{background:none;color:var(--mut);padding:6px 10px;font-size:16px}
 .lnkA{display:block;text-align:center;color:var(--acc);font-weight:700;padding:12px;text-decoration:none}
 </style>
 </head>
@@ -86,15 +97,23 @@ nav button.on{background:#1a222c;color:var(--txt)}
   <h1>Parcours</h1>
   <div class="sub" id="rSub">Ta tournée du jour, dans le bon ordre.</div>
   <div id="rEmpty">
-    <div class="card">
-      <div class="lbl" style="text-align:left;margin-bottom:10px">1. Filme l'écran de ton terminal, puis fais-la lire dans Claude.</div>
-      <a class="lnkA" id="lectureLink" href="https://claude.ai/artifact/F7ELSWQHTXcsCzorwz8GpE" target="_blank" rel="noopener">Ouvrir la lecture dans Claude</a>
-      <div class="lbl" style="text-align:left;margin:6px 0 10px">2. Touche « Copier pour Tournée », reviens ici :</div>
-      <button class="acc" id="pasteBtn" style="width:100%">Coller ma tournée</button>
+    <div class="card" id="rStart">
+      <div class="lbl" style="text-align:left;margin-bottom:10px">Filme l'écran de ton terminal en faisant défiler lentement la liste du 1er au dernier arrêt, puis choisis la vidéo :</div>
+      <label class="pick acc"><input type="file" id="ocrFile" accept="video/*,image/*" multiple hidden>Choisir la vidéo ou les photos</label>
+      <div id="ocrProg" class="hide"><div class="pbar"><i id="ocrBar"></i></div><div class="warn" id="ocrTxt"></div><button class="ghost" id="ocrStop" style="width:100%;margin-top:8px">Arrêter</button></div>
+      <div class="warn" id="ocrMsg" style="color:var(--ko)"></div>
+      <button class="ghost" id="pasteBtn" style="width:100%;margin-top:14px">Coller une liste déjà copiée</button>
       <textarea id="pasteTxt" class="hide" placeholder="Colle ici le texte copié (commence par TOURNEE-JOUR)" style="margin-top:10px"></textarea>
       <button class="ghost hide" id="pasteGo" style="width:100%">Créer le parcours</button>
-      <div class="warn" id="pasteMsg"></div>
     </div>
+    <div id="rReview" class="hide">
+      <div class="card"><b id="revCount" style="font-size:18px"></b><div class="warn" style="text-align:left;margin-top:6px">Vérifie et corrige si besoin, surtout les arrêts marqués « à vérifier ». Les adresses seront ensuite retrouvées sur la carte.</div></div>
+      <div id="revList"></div>
+      <button class="ghost" id="revAdd" style="width:100%;margin-bottom:10px">+ Ajouter un arrêt</button>
+      <button class="acc" id="revGo" style="width:100%">Créer le parcours</button>
+      <button class="ghost" id="revCancel" style="width:100%;margin-top:10px">Recommencer</button>
+    </div>
+    <div class="warn" id="pasteMsg"></div>
   </div>
   <div id="rLive" class="hide">
     <div class="card">
@@ -474,7 +493,7 @@ nav button.on{background:#1a222c;color:var(--txt)}
     }
     if(!total)done();else next();
   }
-  function importText(txt){
+  function importText(txt,cb){
     var m=String(txt||"").indexOf("{"),o=null;
     try{o=JSON.parse(String(txt).slice(m))}catch(e){}
     if(!o||!Array.isArray(o.stops)||!o.stops.length){$("pasteMsg").textContent="Ce texte n'est pas une tournée. Recopie-la depuis la page de lecture.";return}
@@ -485,7 +504,7 @@ nav button.on{background:#1a222c;color:var(--txt)}
     geocodeAll(stops,function(){
       S.route={date:new Date().toLocaleDateString("fr-CA"),stops:stops,order:[],extra:0};
       optimize(0);save();$("pasteBtn").disabled=false;$("pasteMsg").textContent="";$("pasteTxt").value="";
-      $("pasteTxt").classList.add("hide");$("pasteGo").classList.add("hide");renderRoute();
+      $("pasteTxt").classList.add("hide");$("pasteGo").classList.add("hide");if(cb)cb();renderRoute();
     });
   }
   $("pasteBtn").onclick=function(){
@@ -562,6 +581,196 @@ nav button.on{background:#1a222c;color:var(--txt)}
     S.route=null;b.dataset.sure="0";b.textContent="Effacer ce parcours";save();renderRoute();
   };
   setInterval(function(){if(S.route&&!$("v-route").classList.contains("hide"))renderRoute()},60000);
+
+  /* ---------- lecture de la vidéo, sur le téléphone ---------- */
+  var ocrWorker=null,ocrBusy=false,ocrStop=false,review=[];
+  function ocrProgress(p,t){$("ocrProg").classList.remove("hide");$("ocrBar").style.width=Math.round(p*100)+"%";$("ocrTxt").textContent=t}
+  function loadScript(src){return new Promise(function(res,rej){var s=document.createElement("script");s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)})}
+  function getWorker(){
+    if(ocrWorker)return Promise.resolve(ocrWorker);
+    return (window.Tesseract?Promise.resolve():loadScript("ocr/tesseract.min.js")).then(function(){
+      return Tesseract.createWorker("fra",1,{workerPath:"ocr/worker.min.js",corePath:"ocr/",langPath:"ocr",gzip:true,cacheMethod:"write"});
+    }).then(function(w){return w.setParameters({tessedit_pageseg_mode:"4",preserve_interword_spaces:"1"}).then(function(){ocrWorker=w;return w})});
+  }
+  function seekTo(v,t){return new Promise(function(res){var h=function(){v.removeEventListener("seeked",h);res()};v.addEventListener("seeked",h);v.currentTime=t})}
+  function grab(src,w,h){var c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d").drawImage(src,0,0,w,h);return c}
+  function signature(c){
+    var s=grab(c,24,40),d=s.getContext("2d").getImageData(0,0,24,40).data,out=[];
+    for(var i=0;i<d.length;i+=4)out.push((d[i]+d[i+1]+d[i+2])/3);return out;
+  }
+  function sharpness(c){
+    var w=180,h=Math.round(c.height*w/c.width),s=grab(c,w,h),d=s.getContext("2d").getImageData(0,0,w,h).data,g=new Float32Array(w*h),sum=0,sq=0,n=0;
+    for(var i=0;i<w*h;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
+    for(var y=1;y<h-1;y++)for(var x=1;x<w-1;x++){var k=y*w+x,l=4*g[k]-g[k-1]-g[k+1]-g[k-w]-g[k+w];sum+=l;sq+=l*l;n++}
+    return sq/n-(sum/n)*(sum/n);
+  }
+  function diff(a,b){var s=0;for(var i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i]);return s/a.length}
+  function videoFrames(file){
+    return new Promise(function(res,rej){
+      var v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=URL.createObjectURL(file);
+      v.onloadeddata=function(){res(v)};v.onerror=function(){rej(new Error("video"))};v.load();
+    }).then(function(v){
+      var dur=v.duration||0,step=0.5,t=0.2,kept=[],last=null,W=v.videoWidth,H=v.videoHeight,sc=Math.min(1,1600/Math.max(W,H)*1.2);
+      function next(){
+        if(t>=dur||ocrStop){URL.revokeObjectURL(v.src);return Promise.resolve(kept)}
+        return seekTo(v,t).then(function(){
+          var c=grab(v,Math.round(W*sc),Math.round(H*sc)),sig=signature(c),sh=sharpness(c);
+          if(last&&diff(sig,last.sig)<6){if(sh>last.sh){last.c=c;last.sh=sh}}
+          else{last={c:c,sig:sig,sh:sh};kept.push(last)}
+          ocrProgress(0.05+0.15*t/dur,"Découpage de la vidéo… "+Math.round(t)+" s sur "+Math.round(dur)+" s");
+          t+=step;return next();
+        });
+      }
+      return next();
+    }).then(function(list){return list.map(function(x){return x.c}).slice(0,40)});
+  }
+  function imageFrame(file){
+    return new Promise(function(res,rej){var im=new Image();im.onload=function(){var sc=Math.min(1,2200/Math.max(im.width,im.height));res(grab(im,Math.round(im.width*sc),Math.round(im.height*sc)))};im.onerror=rej;im.src=URL.createObjectURL(file)});
+  }
+  function isBlue(r,g,b){return b-r>45&&b>120&&b-g>8}
+  /* trouve l'écran du terminal grâce à sa barre bleue du haut et sa barre bleue du bas */
+  function cropScreen(c){
+    var w=200,h=Math.round(c.height*w/c.width),s=grab(c,w,h),d=s.getContext("2d").getImageData(0,0,w,h).data,rows=[],y,x;
+    for(y=0;y<h;y++){var n=0,mn=w,mx=-1;for(x=0;x<w;x++){var k=(y*w+x)*4;if(isBlue(d[k],d[k+1],d[k+2])){n++;if(x<mn)mn=x;if(x>mx)mx=x}}rows.push({n:n,mn:mn,mx:mx})}
+    var y0=-1,y1=-1,xa=w,xb=0;
+    for(y=0;y<h;y++)if(rows[y].n>w*0.22){if(y0<0)y0=y;y1=y;xa=Math.min(xa,rows[y].mn);xb=Math.max(xb,rows[y].mx)}
+    if(y0<0||y1-y0<h*0.15||xb-xa<w*0.25)return c;
+    var k2=c.width/w,X0=Math.max(0,(xa-1)*k2),Y0=Math.max(0,(y0-1)*k2),X1=Math.min(c.width,(xb+2)*k2),Y1=Math.min(c.height,(y1+2)*k2);
+    var tw=1300,th=Math.round((Y1-Y0)*tw/(X1-X0)),o=document.createElement("canvas");
+    o.width=tw;o.height=th;o.getContext("2d").drawImage(c,X0,Y0,X1-X0,Y1-Y0,0,0,tw,th);return o;
+  }
+  /* deux versions noir et blanc : le texte blanc des cartes, et les heures en bleu */
+  function binarize(c){
+    var w=c.width,h=c.height,d=c.getContext("2d").getImageData(0,0,w,h).data,hist=new Array(256).fill(0),g=new Uint8Array(w*h),i;
+    for(i=0;i<w*h;i++){var v=Math.round(d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11);g[i]=v;hist[v]++}
+    function pct(p){var t=w*h*p,s=0;for(var j=0;j<256;j++){s+=hist[j];if(s>=t)return j}return 255}
+    var th=Math.round((pct(.5)+pct(.95))/2);
+    var A=document.createElement("canvas");A.width=w;A.height=h;var ai=A.getContext("2d").createImageData(w,h);
+    for(i=0;i<w*h;i++){var wa=(g[i]>th&&!isBlue(d[i*4],d[i*4+1],d[i*4+2]))?0:255;ai.data[i*4]=ai.data[i*4+1]=ai.data[i*4+2]=wa;ai.data[i*4+3]=255}
+    A.getContext("2d").putImageData(ai,0,0);
+    /* heures : colonne de droite, seuil adaptatif (texte pâle sur fond blanc) */
+    var x0=Math.round(w*0.72),W=w-x0,R=15,ii=new Float64Array((W+1)*(h+1)),y,x;
+    for(y=0;y<h;y++){var row=0;for(x=0;x<W;x++){row+=g[y*w+x0+x];ii[(y+1)*(W+1)+x+1]=ii[y*(W+1)+x+1]+row}}
+    var S1=document.createElement("canvas");S1.width=W;S1.height=h;var bi=S1.getContext("2d").createImageData(W,h);
+    for(y=0;y<h;y++){var ya=Math.max(0,y-R),yb=Math.min(h,y+R+1);for(x=0;x<W;x++){
+      var xa=Math.max(0,x-R),xb=Math.min(W,x+R+1),sum=ii[yb*(W+1)+xb]-ii[ya*(W+1)+xb]-ii[yb*(W+1)+xa]+ii[ya*(W+1)+xa],mean=sum/((yb-ya)*(xb-xa)),v=g[y*w+x0+x],j=(y*W+x)*4;
+      var o=(v<mean-8&&v>60)?0:255;bi.data[j]=bi.data[j+1]=bi.data[j+2]=o;bi.data[j+3]=255}}
+    S1.getContext("2d").putImageData(bi,0,0);
+    var B=document.createElement("canvas");B.width=W*2;B.height=h*2;var bx=B.getContext("2d");bx.drawImage(S1,0,0,W*2,h*2);
+    return {a:A,b:B,top:h*0.07};
+  }
+  var JUNK=/(ANSF[EÉÈ]R|ATTENTION|DISTRIBUTION|TOURN[EÉ]E\s*:|CONSIGNE|CONTACT\s*:|DOIT [EÊ]TRE|COURANT|APPLIS|INSTANCE|\d+\s*%)/i;
+  function clean(s){return String(s||"").replace(/[|_~«»“”"]/g," ").replace(/\s+/g," ").trim()}
+  function stripLead(s){
+    /* retire les petits morceaux parasites en début de ligne (icônes PRO, PART…) */
+    var t=s.split(" ");while(t.length>1&&t[0].length<=3&&!/^\d/.test(t[0])&&!/^(LE|LA|LES|DU|DE|DES|EI|SAS|SCI|EI|M|MME|MR|ST|STE)$/i.test(t[0]))t.shift();return t.join(" ");
+  }
+  function parseFrame(linesA,timesB){
+    var out=[],buf=[];
+    linesA.forEach(function(l){
+      var txt=clean(l.text);if(!txt)return;
+      var cp=/(\d{5})\s+([A-ZÀ-Ü][A-ZÀ-Ü' \-]{2,})/.exec(txt.toUpperCase());
+      if(cp&&buf.length){
+        var adrL=buf[buf.length-1],nameLs=buf.slice(0,-1).filter(function(x){return !/^\(?\d{1,3}\)?$/.test(x.t)});
+        var adr=stripLead(adrL.t).replace(/^(\D{0,4})(?=\d)/,"");
+        var nm=nameLs.map(function(x){return stripLead(x.t)}).join(" "),cr=null,m=/\b[CE]\s?[1I]([0O]|[35S]|[8B])\b/.exec(nm);
+        if(m){cr=/[0O]/.test(m[1])?"C10":/[8B]/.test(m[1])?"C18":"C13";nm=nm.replace(m[0]," ")}
+        nm=nm.replace(/\S*\d{6,}\S*/g," ").replace(/^[\s\W\d]{1,4}\)\s*/,"").replace(/[\(\{\[][^\)\}\]]{0,4}[\)\}\]]?\s*$/,"").replace(/\b[CE][1I]\S?\s*$/,"");
+        nm=clean(nm.replace(/\(\d+\)/g," "));
+        var y0=(nameLs[0]||adrL).y0,y1=l.bbox.y1,lh=l.bbox.y1-l.bbox.y0,hh=null;
+        timesB.forEach(function(t){var cy=(t.y0+t.y1)/2;if(!hh&&cy>=y0-lh*1.2&&cy<=y1)hh=t.v});
+        if(/\d/.test(adr)||/(RUE|AVENUE|AV|CHEMIN|ROUTE|ALL[EÉ]E|IMPASSE|PLACE|BOULEVARD|BD|LIEU|ZA|ZI|ZONE|QUAI|COURS|RESIDENCE)/i.test(adr))
+          var cpv=cp[1];if(/^[23][38]\d{3}$/.test(cpv))cpv='33'+cpv.slice(2);adr=adr.replace(/^\d\s+(?=\d+\s*[A-Z]?\s)/,'');
+          out.push({nom:nm,adresse:clean(adr),cp:cpv,ville:clean(cp[2].replace(/\s+[A-Z]{1,2}$/,"")),heure:hh,creneau:cr});
+        buf=[];return;
+      }
+      if(JUNK.test(txt)||/\d+\s*km\b/i.test(txt)||/^XR\d|^\d+[:h]\d+\s/.test(txt)||txt.length<3){if(JUNK.test(txt))buf=[];return}
+      buf.push({t:txt.toUpperCase(),y0:l.bbox.y0,y1:l.bbox.y1});if(buf.length>3)buf.shift();
+    });
+    return out;
+  }
+  function norm(s){return String(s||"").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Z0-9]/g,"")}
+  function lev(a,b){if(a===b)return 0;var m=a.length,n=b.length;if(!m||!n)return m||n;var p=[],q;for(var j=0;j<=n;j++)p[j]=j;
+    for(var i=1;i<=m;i++){q=[i];for(j=1;j<=n;j++)q[j]=Math.min(p[j]+1,q[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=q}return p[n]}
+  function sim(a,b){a=norm(a);b=norm(b);if(!a||!b)return 0;return 1-lev(a,b)/Math.max(a.length,b.length)}
+  function mergeAll(frames){
+    var acc=[];
+    frames.forEach(function(list){
+      var prevIdx=acc.length-1;
+      list.forEach(function(s){
+        var bi=-1,bs=0;
+        acc.forEach(function(a,i){var sc=(a.cp===s.cp?0.15:0)+0.85*Math.max(sim(a.key,s.cp+s.adresse),sim(a.nomKey,s.nom)*0.95);if(sc>bs){bs=sc;bi=i}});
+        if(bs>=0.78){var a=acc[bi];["nom","adresse","cp","ville","heure","creneau"].forEach(function(f){if(s[f]){a.votes[f][s[f]]=(a.votes[f][s[f]]||0)+1}});prevIdx=bi}
+        else{
+          var o={key:s.cp+s.adresse,nomKey:s.nom,votes:{}};["nom","adresse","cp","ville","heure","creneau"].forEach(function(f){o.votes[f]={};if(s[f])o.votes[f][s[f]]=1});
+          acc.splice(prevIdx+1,0,o);prevIdx=prevIdx+1;
+        }
+      });
+    });
+    return acc.map(function(a,i){
+      var r={num:i+1};["nom","adresse","cp","ville","heure","creneau"].forEach(function(f){var best=null,bc=0;for(var k in a.votes[f])if(a.votes[f][k]>bc){bc=a.votes[f][k];best=k}r[f]=best});
+      return r;
+    });
+  }
+  function readMedia(files){
+    if(ocrBusy)return;ocrBusy=true;ocrStop=false;$("ocrMsg").textContent="";
+    var frames=[];
+    var chain=Promise.resolve();
+    files.forEach(function(f){chain=chain.then(function(){
+      if(/^video\//.test(f.type)||/\.(mov|mp4|m4v)$/i.test(f.name))return videoFrames(f).then(function(l){frames=frames.concat(l)});
+      return imageFrame(f).then(function(c){frames.push(c)});
+    })});
+    chain.then(function(){
+      if(!frames.length)throw new Error("noframe");
+      ocrProgress(0.2,"Préparation de la lecture (la 1re fois, téléchargement de 4 Mo)…");
+      return getWorker();
+    }).then(function(w){
+      var results=[],i=0;
+      function one(){
+        if(i>=frames.length||ocrStop)return Promise.resolve(results);
+        var c=cropScreen(frames[i]),bw=binarize(c),k=i;
+        ocrProgress(0.25+0.75*i/frames.length,"Lecture des arrêts… image "+(i+1)+" sur "+frames.length);
+        return w.setParameters({tessedit_pageseg_mode:"4"}).then(function(){return w.recognize(bw.a)}).then(function(ra){
+          return w.setParameters({tessedit_pageseg_mode:"11"}).then(function(){return w.recognize(bw.b)}).then(function(rb){
+            var times=[];(rb.data.lines||[]).forEach(function(ln){(ln.text.match(/\b([01]\d|2[0-3])\s?[:.,h ]?\s?([0-5]\d)\b/g)||[]).forEach(function(tok){if(/%|km/i.test(ln.text))return;var m=/([01]\d|2[0-3])\D?\s?([0-5]\d)/.exec(tok.replace(/\s/g,""));if(m){var mm=+m[1]*60+(+m[2]);if(mm>=360&&mm<=1260&&ln.bbox.y0/2>bw.top)times.push({v:m[1]+":"+m[2],y0:ln.bbox.y0/2,y1:ln.bbox.y1/2})}})});results.push(parseFrame(ra.data.lines||[],times));i=k+1;return one();
+          });
+        });
+      }
+      return one();
+    }).then(function(results){
+      review=mergeAll(results.filter(function(r){return r.length}));
+      ocrBusy=false;$("ocrProg").classList.add("hide");
+      if(!review.length){$("ocrMsg").textContent="Aucun arrêt reconnu. Refilme plus près, sans reflet, en défilant lentement.";return}
+      renderReview();
+    }).catch(function(e){
+      ocrBusy=false;$("ocrProg").classList.add("hide");
+      $("ocrMsg").textContent=e&&e.message==="video"?"Cette vidéo ne s'ouvre pas. Essaie avec des captures ou des photos de l'écran.":"La lecture a échoué. Vérifie ta connexion (nécessaire la 1re fois) et réessaie.";
+    });
+  }
+  $("ocrFile").addEventListener("change",function(e){var f=[].slice.call(e.target.files);e.target.value="";if(f.length)readMedia(f)});
+  $("ocrStop").onclick=function(){ocrStop=true};
+  function renderReview(){
+    var has=review.length>0;$("rReview").classList.toggle("hide",!has);$("rStart").classList.toggle("hide",has);
+    if(!has)return;
+    $("revCount").textContent=review.length+" arrêts lus";
+    var box=$("revList");box.textContent="";
+    review.forEach(function(s,i){
+      var c=document.createElement("div");c.className="rv";
+      var bad=!s.adresse||!s.cp||!s.heure&&!s.creneau;
+      c.innerHTML='<div class="rvh"><b></b><button class="rvx" aria-label="Supprimer">✕</button></div><input data-f="nom" placeholder="Nom"><input data-f="adresse" placeholder="Adresse"><div class="row"><input data-f="cp" inputmode="numeric" placeholder="Code postal"><input data-f="ville" placeholder="Ville"></div><div class="row"><input data-f="heure" placeholder="Heure (09:50)"><select data-f="creneau"><option value="">Sans</option><option>C10</option><option>C13</option><option>C18</option></select></div>';
+      c.querySelector("b").textContent="Arrêt "+(i+1)+(bad?" · à vérifier":"");if(bad)c.classList.add("bad");
+      c.querySelectorAll("[data-f]").forEach(function(inp){var f=inp.dataset.f;inp.value=s[f]||"";inp.onchange=function(){s[f]=inp.value.trim()||null}});
+      c.querySelector(".rvx").onclick=function(){review.splice(i,1);renderReview()};
+      box.appendChild(c);
+    });
+  }
+  $("revAdd").onclick=function(){review.push({nom:"",adresse:"",cp:"",ville:"",heure:null,creneau:null});renderReview();var l=$("revList").lastChild;if(l)l.querySelector("input").focus()};
+  $("revCancel").onclick=function(){review=[];renderReview()};
+  $("revGo").onclick=function(){
+    var stops=review.filter(function(s){return s.adresse||s.nom}).map(function(s,i){var h=toMin(s.heure);return Object.assign({},s,{num:i+1,heure:h!==null?hm(h):null})});
+    if(!stops.length)return;
+    importText("TOURNEE-JOUR "+JSON.stringify({stops:stops}),function(){review=[];renderReview()});
+  };
 
   /* réglages du parcours */
   function fillSet(){
