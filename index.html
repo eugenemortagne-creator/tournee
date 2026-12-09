@@ -80,7 +80,7 @@ textarea{min-height:90px;resize:vertical}
 .who b{display:block;font-size:17px;font-weight:800;line-height:1.2;letter-spacing:-.01em;overflow-wrap:anywhere}
 .who span{display:block;color:var(--muted);font-size:14px;margin-top:2px;overflow-wrap:anywhere}
 .cl{font-weight:600;color:var(--muted);font-size:12px;margin-left:6px}
-.tm{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0 10px}
+.tm{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:14px 0 10px}
 .tm div{background:var(--surface-2);border-radius:12px;padding:9px 6px;text-align:center}
 .tm small{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
 .tm b{display:block;font-size:16.5px;font-weight:800;margin-top:1px;font-variant-numeric:tabular-nums}
@@ -584,10 +584,18 @@ nav button.on::before{content:"";position:absolute;top:-4px;left:30%;right:30%;h
       var a=el("a",x[0]);a.href=x[3];a.target="_blank";a.rel="noopener";a.appendChild(el("i",null,x[1]));a.appendChild(document.createTextNode(x[2]));d.appendChild(a)});
     return d;
   }
+  function stateOf(s,r){
+    var h=toMin(s.heure);
+    if(h===null)return r.late>0?["late","En retard de "+Math.round(r.late)+" min"]:["ok","Dans les temps"];
+    var d=Math.round(r.start-h);
+    if(d>=1)return [r.late>0?"late":"tight","En retard de "+d+" min"];
+    if(d<=-1)return ["ok","En avance de "+(-d)+" min"];
+    return ["ok","À l'heure"];
+  }
   function tagsFor(s,r,mv,withState){
     var t=el("div","tags");
     if(s.creneau)t.appendChild(el("span","tg"+(s.creneau==="C18"?" c18":""),s.creneau));
-    if(withState){var st=r.late>0?["late","En retard de "+Math.round(r.late)+" min"]:r.wait>1?["ok","Tôt : attends "+hm(r.start)]:r.slack<10&&r.l<1440?["tight","Marge "+Math.max(0,Math.round(r.slack))+" min"]:["ok","Dans les temps"];t.appendChild(el("span","st "+st[0],st[1]))}
+    if(withState){var st=stateOf(s,r);t.appendChild(el("span","st "+st[0],st[1]))}
     if(mv)t.appendChild(el("span","tg mv",mv==="up"?"↑ avancé":"↓ reculé"));
     var n=noteFor(s);if(n)t.appendChild(el("span","tg note","📝 "+(n.code?"Code "+n.code:"Note")+(n.note?" · "+n.note.split("\n")[0].slice(0,40):"")));
     if(s.lat==null)t.appendChild(el("span","tg","adresse non trouvée"));else if(s.geoOk===false)t.appendChild(el("span","tg","adresse à vérifier"));
@@ -617,14 +625,14 @@ nav button.on::before{content:"";position:absolute;top:-4px;left:30%;right:30%;h
       var r=sim.res[i],mv=(R.mv||{})[s.id];
       var win=toMin(s.heure)!==null?hm(r.e)+"–"+hm(r.l):(r.l<1440?"Avant "+hm(r.l):"Libre");
       var nm=(s.nom||"Arrêt"),ad=[s.adresse,[s.cp,s.ville].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-      var stc=r.late>0?"late":r.slack<10&&r.l<1440?"tight":"ok";
+      var stc=stateOf(s,r)[0];
       if(i===0){
         var c=el("div","nx"),top=el("div","nx-top"),who=el("div","who"),b=el("b",null,nm);
         if(s.colis)b.appendChild(el("span","cl","("+s.colis+")"));
         who.appendChild(b);who.appendChild(el("span",null,ad));
         top.appendChild(el("div","pt",s.num!=null?s.num:"?"));top.appendChild(who);c.appendChild(top);
         var tm=el("div","tm");
-        [["","Fenêtre",win],["bl","Prévu",s.heure||"–"],["","Arrivée",hm(r.start)]].forEach(function(x){var d=el("div",x[0]);d.appendChild(el("small",null,x[1]));d.appendChild(el("b",null,x[2]));tm.appendChild(d)});
+        [["bl","Prévu",s.heure||"–"],["","Arrivée",hm(r.start)]].forEach(function(x){var d=el("div",x[0]);d.appendChild(el("small",null,x[1]));d.appendChild(el("b",null,x[2]));tm.appendChild(d)});
         c.appendChild(tm);c.appendChild(tagsFor(s,r,mv,true));c.appendChild(navRow(s));
         var dn=el("button","dn","Livré ✓");dn.onclick=function(){markDone(s)};c.appendChild(dn);
         nb.appendChild(c);return;
@@ -634,14 +642,14 @@ nav button.on::before{content:"";position:absolute;top:-4px;left:30%;right:30%;h
       var eta=el("div","eta");eta.appendChild(el("b",null,hm(r.start)));eta.appendChild(el("em",stc));
       top2.appendChild(el("div","pt",s.num!=null?s.num:"?"));top2.appendChild(who2);top2.appendChild(eta);row.appendChild(top2);
       var more=el("div","more");
-      var info=el("div","tm");[["","Fenêtre",win],["bl","Prévu",s.heure||"–"],["","Arrivée",hm(r.start)]].forEach(function(x){var d=el("div",x[0]);d.appendChild(el("small",null,x[1]));d.appendChild(el("b",null,x[2]));info.appendChild(d)});
+      var info=el("div","tm");[["bl","Prévu",s.heure||"–"],["","Arrivée",hm(r.start)]].forEach(function(x){var d=el("div",x[0]);d.appendChild(el("small",null,x[1]));d.appendChild(el("b",null,x[2]));info.appendChild(d)});
       info.style.marginTop="0";more.appendChild(info);more.appendChild(tagsFor(s,r,mv,true));more.appendChild(navRow(s));
       var dn2=el("button","dn","Livré ✓");dn2.onclick=function(e){e.stopPropagation();markDone(s)};more.appendChild(dn2);row.appendChild(more);
       var tg2=el("div","tags");tg2.style.margin="6px 0 0 45px";
       if(s.creneau)tg2.appendChild(el("span","tg"+(s.creneau==="C18"?" c18":""),s.creneau));
       if(mv)tg2.appendChild(el("span","tg mv",mv==="up"?"↑ avancé":"↓ reculé"));
-      if(r.late>0)tg2.appendChild(el("span","st late","Retard "+Math.round(r.late)+" min"));
-      if(tg2.children.length&&openId!==s.id)row.insertBefore(tg2,more);
+      var sx=stateOf(s,r);tg2.appendChild(el("span","st "+sx[0],sx[1]));
+      if(openId!==s.id)row.insertBefore(tg2,more);
       top2.onclick=function(){openId=openId===s.id?null:s.id;renderRoute()};
       box.appendChild(row);
     });
