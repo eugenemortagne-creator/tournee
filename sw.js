@@ -1,5 +1,5 @@
-const CACHE = "tournee-v3";
-const FILES = ["./", "index.html", "manifest.webmanifest", "icon.png"];
+const CACHE = "tournee-v4";
+const FILES = ["./", "index.html", "manifest.webmanifest", "icon.png", "fonts/roboto-slab-latin-600-normal.woff2", "fonts/roboto-slab-latin-700-normal.woff2", "fonts/ibm-plex-sans-latin-400-normal.woff2", "fonts/ibm-plex-sans-latin-500-normal.woff2", "fonts/ibm-plex-sans-latin-600-normal.woff2"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
